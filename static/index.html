@@ -9,9 +9,14 @@
   (function () {
     try {
       var stored = localStorage.getItem("theme");
-      var theme = stored === "light" || stored === "dark"
-        ? stored
-        : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      var theme;
+      if (stored === "light" || stored === "dark") {
+        theme = stored;
+      } else if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+        theme = "dark";
+      } else {
+        theme = "light";
+      }
       document.documentElement.setAttribute("data-theme", theme);
     } catch (e) {
       document.documentElement.setAttribute("data-theme", "light");
@@ -463,10 +468,18 @@ const STATUS_COLOR_VAR = {
 };
 
 function fmtLoad(n) {
-  return typeof n === "number" ? n.toFixed(2) : "-";
+  if (typeof n === "number") {
+    return n.toFixed(2);
+  } else {
+    return "-";
+  }
 }
 function fmtPct(n) {
-  return typeof n === "number" ? Math.round(n) + "%" : "-";
+  if (typeof n === "number") {
+    return Math.round(n) + "%";
+  } else {
+    return "-";
+  }
 }
 function fmtGb(gb) {
   if (typeof gb !== "number") return "-";
@@ -478,7 +491,10 @@ function renderServers(servers) {
   const list = document.getElementById("server-list");
   list.innerHTML = (servers || []).map(function (s) {
     const load = s.load || [null, null, null];
-    const statusLabel = s.status === "up" ? "" : " (" + (s.status || "unknown") + ")";
+    let statusLabel = "";
+    if (s.status !== "up") {
+      statusLabel = " (" + (s.status || "unknown") + ")";
+    }
     return (
       '<div class="server-row">' +
         '<div class="server-icon">' + chromeIcon("dns", 17) + "</div>" +
@@ -505,8 +521,15 @@ function renderVault(vault) {
     return;
   }
   gauge.hidden = false;
-  const pct = vault.total_gb > 0 ? Math.min(100, (vault.used_gb / vault.total_gb) * 100) : 0;
-  document.getElementById("disk-gauge-label-text").textContent = (vault.name ? vault.name + " storage" : "Storage");
+  let pct = 0;
+  if (vault.total_gb > 0) {
+    pct = Math.min(100, (vault.used_gb / vault.total_gb) * 100);
+  }
+  let label = "Storage";
+  if (vault.name) {
+    label = vault.name + " storage";
+  }
+  document.getElementById("disk-gauge-label-text").textContent = label;
   document.getElementById("disk-gauge-fill").style.width = pct + "%";
   document.getElementById("disk-gauge-used").textContent = fmtGb(vault.used_gb) + " used";
   document.getElementById("disk-gauge-total").textContent = fmtGb(vault.total_gb) + " total";
@@ -543,14 +566,21 @@ function renderSections(config) {
         "</a>"
       );
     }).join("");
-    const body = activeServices.length
-      ? '<div class="tile-grid">' + tiles + "</div>"
-      : '<div class="empty-note">No active services in this section yet.</div>';
+    let body;
+    if (activeServices.length) {
+      body = '<div class="tile-grid">' + tiles + "</div>";
+    } else {
+      body = '<div class="empty-note">No active services in this section yet.</div>';
+    }
+    let countLabel = activeServices.length + " services";
+    if (activeServices.length === 1) {
+      countLabel = "1 service";
+    }
     return (
       '<div class="section">' +
         '<div class="section-head">' +
           '<div class="section-title">' + section.title + "</div>" +
-          '<div class="section-count">' + activeServices.length + " service" + (activeServices.length === 1 ? "" : "s") + "</div>" +
+          '<div class="section-count">' + countLabel + "</div>" +
         "</div>" +
         body +
       "</div>"

@@ -8,9 +8,14 @@
   (function () {
     try {
       var stored = localStorage.getItem("theme");
-      var theme = stored === "light" || stored === "dark"
-        ? stored
-        : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      var theme;
+      if (stored === "light" || stored === "dark") {
+        theme = stored;
+      } else if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+        theme = "dark";
+      } else {
+        theme = "light";
+      }
       document.documentElement.setAttribute("data-theme", theme);
     } catch (e) {
       document.documentElement.setAttribute("data-theme", "light");
@@ -477,7 +482,10 @@ let selectedServiceColor = null; // null = automatic (derived from the service's
 let sectionActive = true;
 
 function escapeHtml(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+  if (s == null) {
+    s = "";
+  }
+  return String(s).replace(/[&<>"']/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
   });
 }
@@ -505,11 +513,23 @@ function showToast(msg) {
 // Rendering
 
 function iconBtn(iconName, action, id, danger, disabled) {
-  return '<button class="icon-btn' + (danger ? " danger" : "") + '" data-action="' + action + '" data-id="' + id +
-    '"' + (disabled ? " disabled" : "") + ' type="button">' + chromeIcon(iconName, 14) + "</button>";
+  let dangerClass = "";
+  if (danger) {
+    dangerClass = " danger";
+  }
+  let disabledAttr = "";
+  if (disabled) {
+    disabledAttr = " disabled";
+  }
+  return '<button class="icon-btn' + dangerClass + '" data-action="' + action + '" data-id="' + id +
+    '"' + disabledAttr + ' type="button">' + chromeIcon(iconName, 14) + "</button>";
 }
 
 function rowHtml(svc, section) {
+  let toggleClass = "";
+  if (svc.active !== false) {
+    toggleClass = "on";
+  }
   return (
     '<div class="row" draggable="true" data-id="' + svc.id + '" data-section="' + section.id + '">' +
       '<div class="drag-handle">' + chromeIcon("drag_indicator", 14) + "</div>" +
@@ -517,7 +537,7 @@ function rowHtml(svc, section) {
       '<div class="row-name-col"><div class="row-name">' + escapeHtml(svc.name) + "</div></div>" +
       '<div class="row-url-col"><div class="row-url"><span>' + escapeHtml(svc.url || "no address set") + "</span></div></div>" +
       '<div class="pill" style="' + badgeStyle(section.id) + '">' + escapeHtml(section.title) + "</div>" +
-      '<button class="row-toggle ' + (svc.active !== false ? "on" : "") + '" data-action="toggle" data-id="' + svc.id + '" type="button"><div class="knob"></div></button>' +
+      '<button class="row-toggle ' + toggleClass + '" data-action="toggle" data-id="' + svc.id + '" type="button"><div class="knob"></div></button>' +
       '<div class="row-actions">' +
         iconBtn("edit", "service-edit", svc.id) +
         iconBtn("delete", "service-delete", svc.id, true) +
@@ -527,14 +547,21 @@ function rowHtml(svc, section) {
 }
 
 function sectionHtml(section, idx, total) {
-  const rows = section.services.length
-    ? section.services.map(function (svc) { return rowHtml(svc, section); }).join("")
-    : '<div class="row empty-row">No services in this section yet.</div>';
+  let rows;
+  if (section.services.length) {
+    rows = section.services.map(function (svc) { return rowHtml(svc, section); }).join("");
+  } else {
+    rows = '<div class="row empty-row">No services in this section yet.</div>';
+  }
+  let sectionToggleClass = "";
+  if (section.active !== false) {
+    sectionToggleClass = " on";
+  }
   return (
     '<div class="group-label">' +
       '<div class="group-label-main">' + renderIcon(iconLib, section.icon, 15) + "<span>" + escapeHtml(section.title) + "</span></div>" +
       '<div class="group-actions">' +
-        '<button class="section-toggle' + (section.active !== false ? " on" : "") + '" data-action="section-toggle" data-id="' + section.id + '" type="button" title="Show/hide this section on the dashboard"><div class="knob"></div></button>' +
+        '<button class="section-toggle' + sectionToggleClass + '" data-action="section-toggle" data-id="' + section.id + '" type="button" title="Show/hide this section on the dashboard"><div class="knob"></div></button>' +
         iconBtn("arrow_upward", "section-up", section.id, false, idx === 0) +
         iconBtn("arrow_downward", "section-down", section.id, false, idx === total - 1) +
         iconBtn("edit", "section-edit", section.id) +
@@ -659,9 +686,14 @@ async function onDeleteSection(id) {
   const section = CONFIG.sections.find(function (s) { return s.id === id; });
   if (!section) return;
   const count = section.services.length;
-  const msg = count
-    ? 'Delete "' + section.title + '" and its ' + count + " service" + (count === 1 ? "" : "s") + "?"
-    : 'Delete "' + section.title + '"?';
+  let msg;
+  if (count === 0) {
+    msg = 'Delete "' + section.title + '"?';
+  } else if (count === 1) {
+    msg = 'Delete "' + section.title + '" and its 1 service?';
+  } else {
+    msg = 'Delete "' + section.title + '" and its ' + count + " services?";
+  }
   if (!confirm(msg)) return;
   try {
     await apiSend("DELETE", "/api/sections/" + id);
@@ -696,7 +728,10 @@ function renderIconGrid(containerId, query, selected) {
   const q = query.trim().toLowerCase().replace(/\s+/g, "_");
   let matches;
   if (!q) {
-    matches = selected && iconLib[selected] ? [selected] : [];
+    matches = [];
+    if (selected && iconLib[selected]) {
+      matches = [selected];
+    }
     matches = matches.concat(names.filter(function (n) { return n !== selected; }).slice(0, 60 - matches.length));
   } else {
     matches = names.filter(function (n) { return n.includes(q); }).slice(0, 90);
@@ -707,7 +742,11 @@ function renderIconGrid(containerId, query, selected) {
     return;
   }
   container.innerHTML = matches.map(function (n) {
-    return '<button type="button" class="icon-swatch' + (n === selected ? " selected" : "") + '" data-icon="' + n + '" title="' + n + '">' +
+    let selectedClass = "";
+    if (n === selected) {
+      selectedClass = " selected";
+    }
+    return '<button type="button" class="icon-swatch' + selectedClass + '" data-icon="' + n + '" title="' + n + '">' +
       renderIcon(iconLib, n, 20) + "</button>";
   }).join("");
 }
@@ -738,7 +777,11 @@ document.getElementById("section-icon-grid").addEventListener("click", function 
 function populateSectionSelect(selectedId) {
   const sel = document.getElementById("service-section-select");
   sel.innerHTML = CONFIG.sections.map(function (s) {
-    return '<option value="' + s.id + '"' + (s.id === selectedId ? " selected" : "") + ">" + escapeHtml(s.title) + "</option>";
+    let selectedAttr = "";
+    if (s.id === selectedId) {
+      selectedAttr = " selected";
+    }
+    return '<option value="' + s.id + '"' + selectedAttr + ">" + escapeHtml(s.title) + "</option>";
   }).join("");
 }
 
@@ -778,20 +821,37 @@ function openServiceModal(id) {
     return;
   }
   editingServiceId = id || null;
-  const svc = id ? findService(id) : null;
-  document.getElementById("service-modal-title").textContent = svc ? "Edit service" : "Add service";
-  document.getElementById("service-name").value = svc ? svc.name : "";
-  document.getElementById("service-url").value = svc ? (svc.url || "") : "";
-  selectedServiceIcon = svc ? svc.icon : "apps";
+  let svc = null;
+  if (id) {
+    svc = findService(id);
+  }
+  let sectionId = CONFIG.sections[0].id;
+  if (svc) {
+    document.getElementById("service-modal-title").textContent = "Edit service";
+    document.getElementById("service-name").value = svc.name;
+    document.getElementById("service-url").value = svc.url || "";
+    selectedServiceIcon = svc.icon;
+    const currentSection = findSectionOf(svc.id);
+    if (currentSection) {
+      sectionId = currentSection.id;
+    }
+    serviceActive = svc.active !== false;
+    selectedServiceColor = svc.color || null;
+    document.getElementById("service-save-btn").textContent = "Save changes";
+  } else {
+    document.getElementById("service-modal-title").textContent = "Add service";
+    document.getElementById("service-name").value = "";
+    document.getElementById("service-url").value = "";
+    selectedServiceIcon = "apps";
+    serviceActive = true;
+    selectedServiceColor = null;
+    document.getElementById("service-save-btn").textContent = "Add service";
+  }
   document.getElementById("service-icon-search").value = "";
   renderIconGrid("service-icon-grid", "", selectedServiceIcon);
-  const currentSection = svc ? findSectionOf(svc.id) : null;
-  populateSectionSelect(currentSection ? currentSection.id : CONFIG.sections[0].id);
-  serviceActive = svc ? svc.active !== false : true;
+  populateSectionSelect(sectionId);
   updateServiceActiveToggle();
-  selectedServiceColor = svc && svc.color ? svc.color : null;
   updateServiceColorUI();
-  document.getElementById("service-save-btn").textContent = svc ? "Save changes" : "Add service";
   document.getElementById("service-modal").hidden = false;
   document.getElementById("service-name").focus();
 }
@@ -836,16 +896,27 @@ document.getElementById("service-form").addEventListener("submit", async functio
 
 function openSectionModal(id) {
   editingSectionId = id || null;
-  const section = id ? CONFIG.sections.find(function (s) { return s.id === id; }) : null;
-  document.getElementById("section-modal-title").textContent = section ? "Edit section" : "Add section";
-  document.getElementById("section-name").value = section ? section.title : "";
-  selectedSectionIcon = section ? section.icon : "folder";
+  let section = null;
+  if (id) {
+    section = CONFIG.sections.find(function (s) { return s.id === id; });
+  }
+  if (section) {
+    document.getElementById("section-modal-title").textContent = "Edit section";
+    document.getElementById("section-name").value = section.title;
+    selectedSectionIcon = section.icon;
+    sectionActive = section.active !== false;
+    document.getElementById("section-save-btn").textContent = "Save changes";
+  } else {
+    document.getElementById("section-modal-title").textContent = "Add section";
+    document.getElementById("section-name").value = "";
+    selectedSectionIcon = "folder";
+    sectionActive = true;
+    document.getElementById("section-save-btn").textContent = "Add section";
+  }
   document.getElementById("section-icon-search").value = "";
   renderIconGrid("section-icon-grid", "", selectedSectionIcon);
   document.getElementById("section-position-field").hidden = !!section;
-  sectionActive = section ? section.active !== false : true;
   updateSectionActiveToggle();
-  document.getElementById("section-save-btn").textContent = section ? "Save changes" : "Add section";
   document.getElementById("section-modal").hidden = false;
   document.getElementById("section-name").focus();
 }

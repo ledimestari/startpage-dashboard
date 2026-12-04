@@ -27,8 +27,12 @@ const CHROME_ICONS = {
 };
 
 function svgIcon(pathData, size, viewBox, extraAttrs) {
+  let extra = "";
+  if (extraAttrs) {
+    extra = " " + extraAttrs;
+  }
   return '<svg width="' + size + '" height="' + size + '" viewBox="' + (viewBox || "0 0 24 24") + '" fill="currentColor"' +
-    (extraAttrs ? " " + extraAttrs : "") + '><path d="' + pathData + '"/></svg>';
+    extra + '><path d="' + pathData + '"/></svg>';
 }
 
 function chromeIcon(name, size) {
@@ -101,7 +105,11 @@ function rgbToHex(r, g, b) {
   return "#" + [r, g, b].map(function (v) {
     v = Math.max(0, Math.min(255, Math.round(v)));
     const s = v.toString(16);
-    return s.length < 2 ? "0" + s : s;
+    if (s.length < 2) {
+      return "0" + s;
+    } else {
+      return s;
+    }
   }).join("");
 }
 function mixHex(hex, target, ratio) {
@@ -128,9 +136,18 @@ function colorVariantsFromHex(hex) {
 // item is a {id, color?} object (a service or section) - a custom "color"
 // wins; otherwise the color is derived deterministically from the id.
 function badgeStyle(item) {
-  const custom = item && typeof item === "object" ? item.color : null;
-  const id = item && typeof item === "object" ? item.id : item;
-  const c = custom ? colorVariantsFromHex(custom) : colorsForId(id);
+  let custom = null;
+  let id = item;
+  if (item && typeof item === "object") {
+    custom = item.color;
+    id = item.id;
+  }
+  let c;
+  if (custom) {
+    c = colorVariantsFromHex(custom);
+  } else {
+    c = colorsForId(id);
+  }
   return "--tbg-light:" + c.bg + ";--tcolor-light:" + c.color + ";--tbg-dark:" + c.darkBg + ";--tcolor-dark:" + c.darkColor + ";";
 }
 
@@ -149,12 +166,20 @@ function wireThemeToggle(elId) {
   if (!el) return;
   el.addEventListener("click", function () {
     const current = document.documentElement.getAttribute("data-theme");
-    setTheme(current === "dark" ? "light" : "dark");
+    if (current === "dark") {
+      setTheme("light");
+    } else {
+      setTheme("dark");
+    }
   });
   try {
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
       if (!localStorage.getItem("theme")) {
-        document.documentElement.setAttribute("data-theme", e.matches ? "dark" : "light");
+        if (e.matches) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        } else {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
       }
     });
   } catch (e) {}

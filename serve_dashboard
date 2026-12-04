@@ -19,7 +19,9 @@ Serves the dashboard page (static/index.html), the manage-services page
 The dashboard layout (sections + services) is persisted to services.json
 next to this script, so edits made through "Manage services" survive a
 restart. Configuration lives in config.env next to this script (copy
-config.env.example to config.env and fill it in first).
+config.env.example to config.env and fill it in first). Setting the
+STARTPAGE_DATA_DIR environment variable moves both to that folder
+instead, which is what the Docker image does.
 
 No third-party dependencies - stdlib only, so this can just be run
 directly with `python3 serve_dashboard` (or `./serve_dashboard` once
@@ -51,6 +53,17 @@ except ImportError:  # pragma: no cover - Python < 3.9
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
+# DATA_DIR holds config.env and the files it points to with relative
+# paths (motd.txt, services.json, nas_disk.txt). It defaults to the
+# script's own folder, so a plain install behaves exactly as before.
+# The Docker image sets STARTPAGE_DATA_DIR=/data and mounts your
+# existing folder there.
+_data_dir_env = os.environ.get("STARTPAGE_DATA_DIR", "").strip()
+if _data_dir_env:
+    DATA_DIR = Path(_data_dir_env).resolve()
+else:
+    DATA_DIR = BASE_DIR
+
 
 # --------------------------------------------------------------------------
 # Config
@@ -68,24 +81,36 @@ def load_env(path: Path) -> dict:
     return env
 
 
-_config_path = BASE_DIR / "config.env"
+_config_path = DATA_DIR / "config.env"
 CONFIG = load_env(_config_path)
 if not CONFIG:
     print(f"warning: {_config_path} not found or empty - copy config.env.example "
           f"to config.env and fill it in", file=sys.stderr)
 
-HOST = CONFIG.get("HOST", "0.0.0.0")
-PORT = int(CONFIG.get("PORT", "8080"))
+# STARTPAGE_HOST / STARTPAGE_PORT, when set in the environment, win over
+# HOST / PORT in config.env. Only the Docker image sets them, so that the
+# server always listens on 0.0.0.0:2954 inside the container no matter
+# what config.env says. Normal installs don't set them.
+_host_env = os.environ.get("STARTPAGE_HOST", "").strip()
+if _host_env:
+    HOST = _host_env
+else:
+    HOST = CONFIG.get("HOST", "0.0.0.0")
+_port_env = os.environ.get("STARTPAGE_PORT", "").strip()
+if _port_env:
+    PORT = int(_port_env)
+else:
+    PORT = int(CONFIG.get("PORT", "8080"))
 DASHBOARD_NAME = CONFIG.get("DASHBOARD_NAME", "there")
-MOTD_PATH = BASE_DIR / CONFIG.get("MOTD_PATH", "motd.txt")
-SERVICES_PATH = BASE_DIR / CONFIG.get("SERVICES_PATH", "services.json")
+MOTD_PATH = DATA_DIR / CONFIG.get("MOTD_PATH", "motd.txt")
+SERVICES_PATH = DATA_DIR / CONFIG.get("SERVICES_PATH", "services.json")
 
 BESZEL_URL = CONFIG.get("BESZEL_URL", "").rstrip("/")
 BESZEL_EMAIL = CONFIG.get("BESZEL_EMAIL", "")
 BESZEL_PASSWORD = CONFIG.get("BESZEL_PASSWORD", "")
 VAULT_SYSTEM_NAME = CONFIG.get("VAULT_SYSTEM_NAME", "").strip()
 DASHBOARD_SERVERS = [s.strip() for s in CONFIG.get("DASHBOARD_SERVERS", "").split(",") if s.strip()]
-NAS_DISK_PATH = BASE_DIR / CONFIG.get("NAS_DISK_PATH", "nas_disk.txt")
+NAS_DISK_PATH = DATA_DIR / CONFIG.get("NAS_DISK_PATH", "nas_disk.txt")
 
 # CLOCK_FORMAT: "auto" (default, browser/locale decides), "12", or "24".
 # Anything else is treated as "auto" so a bad value can't break the clock.
