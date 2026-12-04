@@ -1,0 +1,28 @@
+services:
+  startpage-dashboard:
+    build: .
+    image: startpage-dashboard:latest
+    container_name: startpage-dashboard
+    restart: unless-stopped
+
+    # Run as the user that owns the data folder, so the container can
+    # write services.json. Set PUID and PGID in a .env file next to this
+    # file if your folder isn't owned by 1000:1000 (check with: ls -ln).
+    user: "${PUID:-1000}:${PGID:-1000}"
+
+    ports:
+      - "2954:2954"
+
+    volumes:
+      # The folder that holds config.env, motd.txt, services.json and
+      # nas_disk.txt. "./" is this project folder, which is where those
+      # files already live in a normal install.
+      - ./:/data
+      # Keeps the clock and greeting on the host's local time when
+      # TIMEZONE is left blank, same as running the script directly.
+      - /etc/localtime:/etc/localtime:ro
+
+    # Lets BESZEL_URL point at the Docker host as
+    # http://host.docker.internal:8090 if Beszel runs on the same machine.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

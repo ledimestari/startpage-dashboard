@@ -108,10 +108,80 @@ storage gauge. No database, and nothing to migrate between versions.
    services** and replace the example services (Home Assistant,
    Immich, Sonarr, etc.) with your own.
 
+## Running with Docker
+
+The repo includes a `Dockerfile` and `compose.yaml`. The container uses
+the same `config.env`, `motd.txt`, `services.json` and `nas_disk.txt`
+as a normal install, so you can switch between the two without
+changing any files.
+
+1. Set up `config.env` (and optionally `motd.txt` and `nas_disk.txt`)
+   in the project folder, as in the [quick start](#quick-start).
+
+2. Check who owns the folder:
+
+   ```bash
+   ls -ln
+   ```
+
+   If the owner isn't `1000:1000`, create a `.env` file next to
+   `compose.yaml` with the right IDs, so the container can write
+   `services.json`:
+
+   ```
+   PUID=1001
+   PGID=1001
+   ```
+
+3. Build and start it:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. Visit `http://<server-ip>:2954/`.
+
+How it fits with your config:
+
+- **Data folder.** The project folder is mounted at `/data` in the
+  container, and everything in `config.env` is read from there.
+  Relative paths (`MOTD_PATH=motd.txt` and so on) work unchanged.
+  Absolute paths outside the project folder (such as
+  `MOTD_PATH=/srv/motd/motd.txt`) need an extra volume in
+  `compose.yaml` that mounts that file's folder at the same path.
+- **Port.** Inside the container the server always listens on
+  `0.0.0.0:2954`, and `HOST`/`PORT` in `config.env` are ignored there.
+  To use a different port on the host, change the left side of
+  `"2954:2954"` in `compose.yaml`.
+- **Beszel on the same machine.** `127.0.0.1` inside a container means
+  the container itself, not the host. If `BESZEL_URL` points at
+  `127.0.0.1` or `localhost`, change it to the host's LAN IP, or to
+  `http://host.docker.internal:8090` (already mapped in
+  `compose.yaml`). That address doesn't work outside Docker, so use
+  the LAN IP if you want one `config.env` for both ways of running.
+- **Time.** The host's `/etc/localtime` is mounted read-only, so a
+  blank `TIMEZONE` still follows the host's local time.
+- **Updating `motd.txt` and `nas_disk.txt`.** Scripts on the host keep
+  writing to the same files; the container reads them on each request.
+
+Updating after a `git pull`:
+
+```bash
+docker compose up -d --build
+```
+
 ## Configuration reference
 
 All settings live in `config.env`, read once at startup (changes need
 a restart, since nothing here is hot-reloaded).
+
+Two environment variables, set by the Docker image, change where these
+settings come from. You don't need either for a normal install.
+
+| Variable | Description |
+|---|---|
+| `STARTPAGE_DATA_DIR` | Folder to read `config.env` from, and to resolve its relative paths against. Defaults to the script's own folder. |
+| `STARTPAGE_HOST` / `STARTPAGE_PORT` | When set, these replace `HOST` and `PORT` from `config.env`. |
 
 | Setting | Default | Description |
 |---|---|---|
@@ -232,6 +302,8 @@ startpage-dashboard/
 ├── motd.txt               # the greeting shown at the top of the dashboard
 ├── nas_disk.txt.example   # copy to nas_disk.txt and keep it updated
 ├── services.json          # your sections/services (created automatically)
+├── Dockerfile             # container image
+├── compose.yaml           # runs the container on port 2954
 └── static/                # front end (HTML/CSS/JS) + bundled icon library
 ```
 
@@ -247,6 +319,7 @@ startpage-dashboard/
   on first run with example services so the dashboard isn't empty.
   This is what "Manage services" reads and writes; plain JSON if you
   ever want to edit it directly.
+- `Dockerfile`, `compose.yaml`: see [Running with Docker](#running-with-docker).
 - `static/`: the dashboard's front end and the bundled icon library
   (Material Design Icons, with a small legacy fallback set so icons
   chosen before this pack was added never go blank). Nothing here
