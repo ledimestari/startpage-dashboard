@@ -215,7 +215,13 @@ def fetch_beszel_stats() -> dict:
         server["cpu"] = info.get("cpu")
         server["mem"] = info.get("mp")
         load = info.get("la") or [None, None, None]
-        server["load"] = [load[i] if i < len(load) else None for i in range(3)]
+        loads = []
+        for i in range(3):
+            if i < len(load):
+                loads.append(load[i])
+            else:
+                loads.append(None)
+        server["load"] = loads
 
     return {"servers": servers, "vault": vault}
 
@@ -571,7 +577,10 @@ class Handler(BaseHTTPRequestHandler):
         section_id = body.get("section_id")
         with _dashboard_lock:
             data = load_dashboard_config()
-            section = find_section(data, section_id) if section_id else None
+            if section_id:
+                section = find_section(data, section_id)
+            else:
+                section = None
             if not section:
                 if data["sections"]:
                     section = data["sections"][0]
