@@ -186,7 +186,12 @@
   .sidebar-top { display: flex; flex-direction: column; min-height: 0; flex: 1; }
   .status-block { display: flex; flex-direction: column; min-height: 0; flex: 1; margin-top: 28px; }
   .status-block[hidden] { display: none; }
-  .status-block .sidebar-label { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+  .status-block .sidebar-label { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; cursor: pointer; user-select: none; }
+  .status-block .sidebar-label:focus-visible { outline: 2px solid var(--status-green); outline-offset: 3px; border-radius: 4px; }
+  .status-chevron { width: 10px; height: 10px; flex-shrink: 0; align-self: center; transition: transform 0.15s ease; transform: rotate(90deg); }
+  .status-block.is-collapsed { flex: 0 0 auto; }
+  .status-block.is-collapsed .status-list { display: none; }
+  .status-block.is-collapsed .status-chevron { transform: rotate(0deg); }
   .status-summary { margin-left: auto; font-size: 10.5px; letter-spacing: 0.02em; text-transform: none; font-weight: 600; }
   .status-list {
     flex: 1; min-height: 120px; overflow-y: auto; padding-right: 6px; margin-bottom: 22px;
@@ -385,7 +390,9 @@
     </div>
 
     <div class="status-block" id="status-block" hidden>
-      <div class="sidebar-label"><span id="status-title">Status</span><span class="status-summary" id="status-summary"></span></div>
+      <div class="sidebar-label" id="status-toggle" role="button" tabindex="0" aria-expanded="true" aria-controls="status-list" title="Show / hide">
+        <svg class="status-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="status-title">Status</span><span class="status-summary" id="status-summary"></span>
+      </div>
       <div class="status-list" id="status-list">
         <!-- populated by JS from /api/health -->
       </div>
@@ -646,6 +653,27 @@ refreshMotd();
 const HEALTH_COLOR = { ok: "var(--status-green)", warn: "var(--status-amber)", bad: "var(--status-red)" };
 const HEALTH_RANK = { bad: 0, warn: 1, ok: 2 };
 let healthTimer = null;
+
+// Collapsible: click (or Enter / Space on) the heading; the choice is remembered per browser.
+function setStatusCollapsed(collapsed) {
+  document.getElementById("status-block").classList.toggle("is-collapsed", collapsed);
+  document.getElementById("status-toggle").setAttribute("aria-expanded", collapsed ? "false" : "true");
+}
+(function () {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem("statusCollapsed") === "1"; } catch (e) {}
+  setStatusCollapsed(collapsed);
+  const toggle = document.getElementById("status-toggle");
+  function flip() {
+    const now = !document.getElementById("status-block").classList.contains("is-collapsed");
+    setStatusCollapsed(now);
+    try { localStorage.setItem("statusCollapsed", now ? "1" : "0"); } catch (e) {}
+  }
+  toggle.addEventListener("click", flip);
+  toggle.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); }
+  });
+})();
 
 function healthItem(item) {
   const row = document.createElement("div");

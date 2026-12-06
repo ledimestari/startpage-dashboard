@@ -270,7 +270,8 @@ The sidebar can show a **Status** list under your servers: one line per
 check, `name ........ ●`, with a green / amber / red dot. Problems sort
 to the top of each group, the rest is alphabetical, and hovering a line
 shows its detail ("Up 3 days", the time of the last backup...). The list
-scrolls when there are more lines than fit. It's off until you create
+scrolls when there are more lines than fit, and clicking the heading
+collapses it to just the summary (remembered per browser). It's off until you create
 `status.json` (or whatever `STATUS_PATH` points to):
 
 ```sh
