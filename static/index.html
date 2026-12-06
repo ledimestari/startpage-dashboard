@@ -181,6 +181,30 @@
     margin-bottom: 16px;
   }
   .server-list { display: flex; flex-direction: column; gap: 4px; }
+
+  /* Optional status list (GET /api/health, configured in status.json) */
+  .sidebar-top { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .status-block { display: flex; flex-direction: column; min-height: 0; flex: 1; margin-top: 28px; }
+  .status-block[hidden] { display: none; }
+  .status-block .sidebar-label { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; cursor: pointer; user-select: none; }
+  .status-block .sidebar-label:focus-visible { outline: 2px solid var(--status-green); outline-offset: 3px; border-radius: 4px; }
+  .status-chevron { width: 10px; height: 10px; flex-shrink: 0; align-self: center; transition: transform 0.15s ease; transform: rotate(90deg); }
+  .status-block.is-collapsed { flex: 0 0 auto; }
+  .status-block.is-collapsed .status-list { display: none; }
+  .status-block.is-collapsed .status-chevron { transform: rotate(0deg); }
+  .status-summary { margin-left: auto; font-size: 10.5px; letter-spacing: 0.02em; text-transform: none; font-weight: 600; }
+  .status-list {
+    flex: 1; min-height: 120px; overflow-y: auto; padding-right: 6px; margin-bottom: 22px;
+    scrollbar-width: thin; scrollbar-color: var(--sidebar-border) transparent;
+  }
+  .status-list::-webkit-scrollbar { width: 6px; }
+  .status-list::-webkit-scrollbar-thumb { background: var(--sidebar-border); border-radius: 3px; }
+  .status-group { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--label-color); opacity: 0.8; margin: 12px 0 4px; }
+  .status-group:first-child { margin-top: 0; }
+  .status-item { display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12.5px; color: var(--server-name-color); cursor: default; }
+  .status-item-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status-item-fill { flex: 1; min-width: 12px; border-bottom: 1px dotted var(--sidebar-border); transform: translateY(3px); }
+  .status-item .status-dot { margin-top: 0; }
   .server-row {
     display: flex;
     align-items: flex-start;
@@ -331,6 +355,7 @@
   }
 
   @media (max-width: 760px) {
+    .status-list { max-height: 50vh; }
     /* Below the breakpoint the sidebar becomes a footer beneath .main
        (see order below), so the independent-scroll-columns layout above
        is undone in favor of one normally-scrolling page. */
@@ -354,7 +379,7 @@
 <body>
 
 <div class="sidebar no-scrollbar">
-  <div>
+  <div class="sidebar-top">
     <div class="sidebar-clock">
       <div class="sidebar-clock-time" id="clock-time">--:--</div>
       <div class="sidebar-clock-date" id="clock-date">-</div>
@@ -362,6 +387,15 @@
     <div class="sidebar-label">Servers</div>
     <div class="server-list" id="server-list">
       <!-- populated by JS from /api/stats -->
+    </div>
+
+    <div class="status-block" id="status-block" hidden>
+      <div class="sidebar-label" id="status-toggle" role="button" tabindex="0" aria-expanded="true" aria-controls="status-list" title="Show / hide">
+        <svg class="status-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="status-title">Status</span><span class="status-summary" id="status-summary"></span>
+      </div>
+      <div class="status-list" id="status-list">
+        <!-- populated by JS from /api/health -->
+      </div>
     </div>
   </div>
 
@@ -611,6 +645,83 @@ loadIconLib().then(function (lib) {
   refreshConfig();
 });
 refreshMotd();
+// ---------------------------------------------------------------------
+// Optional status list in the sidebar (GET /api/health). Hidden unless
+// status.json exists. One row per check: "name ......... (dot)"; the
+// detail ("Up 3 days", a backup's time...) is in the row's tooltip.
+
+const HEALTH_COLOR = { ok: "var(--status-green)", warn: "var(--status-amber)", bad: "var(--status-red)" };
+const HEALTH_RANK = { bad: 0, warn: 1, ok: 2 };
+let healthTimer = null;
+
+// Collapsible: click (or Enter / Space on) the heading; the choice is remembered per browser.
+function setStatusCollapsed(collapsed) {
+  document.getElementById("status-block").classList.toggle("is-collapsed", collapsed);
+  document.getElementById("status-toggle").setAttribute("aria-expanded", collapsed ? "false" : "true");
+}
+(function () {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem("statusCollapsed") === "1"; } catch (e) {}
+  setStatusCollapsed(collapsed);
+  const toggle = document.getElementById("status-toggle");
+  function flip() {
+    const now = !document.getElementById("status-block").classList.contains("is-collapsed");
+    setStatusCollapsed(now);
+    try { localStorage.setItem("statusCollapsed", now ? "1" : "0"); } catch (e) {}
+  }
+  toggle.addEventListener("click", flip);
+  toggle.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); }
+  });
+})();
+
+function healthItem(item) {
+  const row = document.createElement("div");
+  row.className = "status-item";
+  row.title = item.name + (item.detail ? " - " + item.detail : "");
+  const n = document.createElement("span"); n.className = "status-item-name"; n.textContent = item.name;
+  const fill = document.createElement("span"); fill.className = "status-item-fill";
+  const dot = document.createElement("span"); dot.className = "status-dot";
+  dot.style.background = HEALTH_COLOR[item.state] || "var(--status-gray)";
+  row.appendChild(n); row.appendChild(fill); row.appendChild(dot);
+  return row;
+}
+
+async function refreshHealth() {
+  let data;
+  try { data = await apiGet("/api/health"); } catch (e) { console.error("failed to load status:", e); return; }
+  const block = document.getElementById("status-block");
+  if (!data.enabled) { block.hidden = true; return; }
+
+  const all = [].concat.apply([], data.groups.map(function (g) { return g.items; }));
+  const bad = all.filter(function (i) { return i.state === "bad"; }).length;
+  const warn = all.filter(function (i) { return i.state === "warn"; }).length;
+  document.getElementById("status-title").textContent = data.title || "Status";
+  const summary = document.getElementById("status-summary");
+  summary.textContent = bad + warn === 0 ? "all OK"
+    : [bad ? bad + " down" : "", warn ? warn + " warning" + (warn > 1 ? "s" : "") : ""].filter(Boolean).join(", ");
+  summary.style.color = bad ? "var(--status-red)" : (warn ? "var(--status-amber)" : "var(--status-green)");
+
+  const list = document.getElementById("status-list");
+  const nodes = [];
+  data.groups.forEach(function (g) {
+    if (!g.items.length) return;
+    if (g.title && data.groups.length > 1) {
+      const t = document.createElement("div"); t.className = "status-group"; t.textContent = g.title;
+      nodes.push(t);
+    }
+    g.items.slice().sort(function (a, b) {
+      return (HEALTH_RANK[a.state] - HEALTH_RANK[b.state]) || a.name.localeCompare(b.name);
+    }).forEach(function (i) { nodes.push(healthItem(i)); });
+  });
+  list.replaceChildren.apply(list, nodes);
+
+  block.hidden = false;
+  if (!healthTimer) healthTimer = setInterval(refreshHealth, Math.max(10, data.refresh_seconds || 60) * 1000);
+}
+
+refreshHealth();
+
 refreshStats();
 setInterval(refreshMotd, 60 * 1000);
 setInterval(refreshStats, 10 * 1000);
