@@ -248,7 +248,7 @@ with no message, same as a fresh install. `serve_dashboard` only
 *reads* this file. Writing it (by hand, or from a script/cron job)
 is up to you.
 
-## Storage gauge
+## Storage gauge (optional)
 
 The sidebar's storage gauge reads a plain text file (`NAS_DISK_PATH`,
 `nas_disk.txt` by default) containing a single line like:
