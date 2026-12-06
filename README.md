@@ -22,6 +22,9 @@ up to date.
 - Live CPU / RAM / load stats for your servers, pulled from Beszel.
 - A storage gauge read from a plain text file, so it works with any
   NAS or script that can write one line of text.
+- An optional status list in the sidebar: backups, containers, services
+  and custom checks with green / amber / red dots, configured in
+  `status.json`.
 - Your services, grouped into sections you define. Click a tile to
   open it in the same tab, middle-click (or cmd/ctrl-click) to open
   it in a new tab.
@@ -195,6 +198,7 @@ settings come from. You don't need either for a normal install.
 | `BESZEL_PASSWORD` | (none) | Password for the Beszel user above. |
 | `DASHBOARD_SERVERS` | (none) | Comma-separated Beszel system names to show in the sidebar, in display order. Must match Beszel's names exactly. |
 | `VAULT_SYSTEM_NAME` | (none) | Label shown above the storage gauge (e.g. "HassiVault storage"). Leave blank to just show "Storage". Purely cosmetic, it doesn't need to match a Beszel system. |
+| `STATUS_PATH` | `status.json` | Path to the optional [status list](#status-list-optional) definition. No file = no list. Only read, never written. |
 | `NAS_DISK_PATH` | `nas_disk.txt` | Path to the plain-text `<used>/<total>` (GB) file behind the storage gauge. Gauge is hidden if the file is missing or unparsable. `serve_dashboard` only reads it. Something else (a cron job, a script) is expected to write it. |
 | `CLOCK_FORMAT` | `auto` | `auto` follows the browser's locale; `12` or `24` forces that format. |
 | `TIMEZONE` | (none) | IANA zone name (e.g. `Europe/Helsinki`) for the clock and greeting. Leave blank to use the server's local system time. |
@@ -260,6 +264,48 @@ doesn't parse, the gauge is simply hidden and the rest of the
 dashboard is unaffected. `VAULT_SYSTEM_NAME` is just the label shown
 above the gauge and doesn't need to match a Beszel system name.
 
+## Status list (optional)
+
+The sidebar can show a **Status** list under your servers: one line per
+check, `name ........ ●`, with a green / amber / red dot. Problems sort
+to the top of each group, the rest is alphabetical, and hovering a line
+shows its detail ("Up 3 days", the time of the last backup...). The list
+scrolls when there are more lines than fit. It's off until you create
+`status.json` (or whatever `STATUS_PATH` points to):
+
+```sh
+cp status.json.example status.json
+nano status.json
+```
+
+The file defines groups of checks (each group gets a small heading in the
+list when there is more than one). Each check becomes one or more lines.
+
+| `type` | What it checks | Options |
+|---|---|---|
+| `file_age` | Age of the newest file under `path` (or of `path` itself) | `pattern` (glob, default `*`), `warn_hours`, `bad_hours` |
+| `command` | Runs a program: exit code 0 = OK, 1 = warning, anything else = problem; the first line of output is shown | `command` (list or string), `timeout` (seconds, default 20) |
+| `http` | GET request returns the expected status | `url`, `expect` (default 200), `timeout` (default 5) |
+| `docker` | One line per container from `docker ps -a`: unhealthy / restarting / stopped = problem, starting or exited cleanly = warning | `ignore` (container names) |
+| `systemd` | One line per unit, OK when `systemctl is-active` says `active` | `units`: `"name.service"` or `{"name", "unit", "user": true}` |
+
+Group options: `title`. Top level: `title` (the list's heading, default
+"Status"), `refresh_seconds` (default 60, also the server-side cache
+time), `sort_problems_first` (default `true`, affects the API order).
+
+`command` follows the Nagios plugin convention, so existing check scripts
+work, and anything you can test in a few lines of shell can become a
+check. Results are cached for `refresh_seconds`, so a busy page doesn't
+re-run the checks on every load.
+
+**Security:** `status.json` is only read from disk; nothing in the web UI
+can change it. `command` checks run as the user the dashboard runs as, so
+keep the file (and the scripts it points to) writable only by you.
+
+**Docker install:** `docker` and `systemd` checks need the host's tools,
+which aren't inside the dashboard container. `file_age` (with the folder
+mounted into the container), `http` and `command` checks work there.
+
 ## Clock
 
 `CLOCK_FORMAT` controls the sidebar clock:
@@ -280,6 +326,7 @@ management pages (and available for your own scripts/automations):
 |---|---|---|
 | `GET` | `/api/motd` | `{"name", "greeting", "header", "message", "clock_format", "timezone"}` |
 | `GET` | `/api/stats` | `{"servers": [...], "vault": {...}\|null}`. Live Beszel stats, cached 10s. `vault` comes from `NAS_DISK_PATH`, not Beszel. |
+| `GET` | `/api/health` | `{"enabled": false}` without a status file, otherwise `{"enabled": true, "title", "refresh_seconds", "groups": [{"title", "items": [{"name", "state", "detail"}]}]}`. `state` is `ok`, `warn` or `bad`. Cached for `refresh_seconds`. |
 | `GET` | `/api/config` | `{"sections": [...]}`, the full dashboard layout. |
 | `POST` | `/api/sections` | Create a section. |
 | `PATCH` | `/api/sections/<id>` | Rename / re-icon / reorder / toggle a section. |
@@ -302,6 +349,7 @@ startpage-dashboard/
 ├── motd.txt               # the greeting shown at the top of the dashboard
 ├── nas_disk.txt.example   # copy to nas_disk.txt and keep it updated
 ├── services.json          # your sections/services (created automatically)
+├── status.json.example    # optional status list checks; copy to status.json
 ├── Dockerfile             # container image
 ├── compose.yaml           # runs the container on port 2954
 └── static/                # front end (HTML/CSS/JS) + bundled icon library
@@ -315,6 +363,8 @@ startpage-dashboard/
   `serve_dashboard` only reads it.
 - `nas_disk.txt.example`: copy to `nas_disk.txt` (or wherever
   `NAS_DISK_PATH` points); see [Storage gauge](#storage-gauge).
+- `status.json.example`: copy to `status.json` to turn on the
+  [status list](#status-list-optional).
 - `services.json`: your sections and services, created automatically
   on first run with example services so the dashboard isn't empty.
   This is what "Manage services" reads and writes; plain JSON if you

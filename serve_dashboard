@@ -6,6 +6,7 @@ Serves the dashboard page (static/index.html), the manage-services page
 
     GET    /api/motd               -> {"name", "greeting", "header", "message", "clock_format", "timezone"}
     GET    /api/stats              -> {"servers": [...], "vault": {...}|null}   (vault comes from NAS_DISK_PATH, not Beszel)
+    GET    /api/health             -> {"enabled", "groups": [...]}   (optional sidebar status list, from STATUS_PATH)
     GET    /api/config             -> {"sections": [...]}   (full dashboard layout)
     POST   /api/sections           -> create a section
     PATCH  /api/sections/<id>      -> rename / re-icon / toggle a section
@@ -34,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import threading
@@ -111,6 +113,8 @@ BESZEL_PASSWORD = CONFIG.get("BESZEL_PASSWORD", "")
 VAULT_SYSTEM_NAME = CONFIG.get("VAULT_SYSTEM_NAME", "").strip()
 DASHBOARD_SERVERS = [s.strip() for s in CONFIG.get("DASHBOARD_SERVERS", "").split(",") if s.strip()]
 NAS_DISK_PATH = DATA_DIR / CONFIG.get("NAS_DISK_PATH", "nas_disk.txt")
+# Optional status list definition (see status.json.example). Missing file = no list.
+STATUS_PATH = DATA_DIR / CONFIG.get("STATUS_PATH", "status.json")
 
 # CLOCK_FORMAT: "auto" (default, browser/locale decides), "12", or "24".
 # Anything else is treated as "auto" so a bad value can't break the clock.
@@ -259,6 +263,218 @@ def get_stats_cached() -> dict:
         _stats_cache = fetch_beszel_stats()
         _stats_cache_at = time.time()
         return _stats_cache
+
+
+# --------------------------------------------------------------------------
+# Status list (GET /api/health)
+#
+# Optional. Reads its checks from STATUS_PATH (status.json); without that
+# file the endpoint returns {"enabled": false} and the sidebar shows nothing.
+# status.json is only read from disk, never written through the web UI.
+# Its "command" checks run programs as the dashboard's own user, so keep
+# the file writable only by you.
+#
+# Every check produces items {"name", "state": "ok"|"warn"|"bad", "detail"}.
+# Check types:
+#   file_age  newest file under "path" (optionally matching "pattern");
+#             warn after "warn_hours", bad after "bad_hours"
+#   command   runs "command" (list or string); exit 0 = ok, 1 = warn,
+#             anything else = bad (Nagios plugin convention); first line
+#             of output is the detail
+#   http      GET "url"; ok when the status is "expect" (default 200)
+#   docker    one item per container from `docker ps -a` ("ignore": names)
+#   systemd   one item per entry in "units" (string or {"name", "unit", "user"})
+
+from concurrent.futures import ThreadPoolExecutor
+
+_status_cache = None
+_status_cache_at = 0.0
+_status_cache_stamp = None
+_status_lock = threading.Lock()
+
+
+def _item(name, state, detail=""):
+    return {"name": str(name), "state": state, "detail": str(detail)}
+
+
+def _ago(seconds: float) -> str:
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 172800:
+        return f"{int(seconds // 3600)} h ago"
+    return f"{int(seconds // 86400)} days ago"
+
+
+def _check_file_age(c: dict) -> list:
+    name = c.get("name") or c.get("path", "file")
+    root = Path(c.get("path", ""))
+    pattern = c.get("pattern", "*")
+    try:
+        if root.is_file():
+            newest = root.stat().st_mtime
+        else:
+            stamps = [f.stat().st_mtime for f in root.rglob(pattern)
+                      if f.is_file() and not f.name.startswith(".")]
+            newest = max(stamps) if stamps else None
+    except OSError as exc:
+        return [_item(name, "bad", f"cannot read: {exc.strerror or exc}")]
+    if newest is None:
+        return [_item(name, "bad", "no files found")]
+    age = time.time() - newest
+    state = "ok"
+    if c.get("bad_hours") is not None and age > float(c["bad_hours"]) * 3600:
+        state = "bad"
+    elif c.get("warn_hours") is not None and age > float(c["warn_hours"]) * 3600:
+        state = "warn"
+    when = datetime.fromtimestamp(newest).strftime("%d.%m. %H:%M")
+    return [_item(name, state, f"{when} ({_ago(age)})")]
+
+
+def _check_command(c: dict) -> list:
+    name = c.get("name", "command")
+    cmd = c.get("command")
+    if not cmd:
+        return [_item(name, "bad", "no command configured")]
+    try:
+        r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True,
+                           timeout=float(c.get("timeout", 20)))
+    except subprocess.TimeoutExpired:
+        return [_item(name, "bad", "timed out")]
+    except OSError as exc:
+        return [_item(name, "bad", f"cannot run: {exc.strerror or exc}")]
+    lines = (r.stdout.strip() or r.stderr.strip()).splitlines()
+    state = {0: "ok", 1: "warn"}.get(r.returncode, "bad")
+    return [_item(name, state, lines[0][:200] if lines else f"exit code {r.returncode}")]
+
+
+def _check_http(c: dict) -> list:
+    url = c.get("url", "")
+    name = c.get("name") or url
+    expect = int(c.get("expect", 200))
+    try:
+        req = urllib.request.Request(url, method="GET", headers={"User-Agent": "startpage-dashboard"})
+        with urllib.request.urlopen(req, timeout=float(c.get("timeout", 5))) as resp:
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+    except Exception as exc:  # unreachable, DNS, TLS, timeout
+        return [_item(name, "bad", f"unreachable ({type(exc).__name__})")]
+    return [_item(name, "ok" if code == expect else "bad", f"HTTP {code}")]
+
+
+def _check_docker(c: dict) -> list:
+    ignore = set(c.get("ignore", []))
+    try:
+        out = subprocess.run(["docker", "ps", "-a", "--format", "{{json .}}"],
+                             capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [_item("Docker", "bad", f"cannot run docker: {exc}")]
+    if out.returncode != 0:
+        return [_item("Docker", "bad", (out.stderr.strip().splitlines() or ["docker ps failed"])[0][:200])]
+    items = []
+    for line in out.stdout.splitlines():
+        try:
+            info = json.loads(line)
+        except ValueError:
+            continue
+        cname, state, status = info.get("Names", "?"), info.get("State", ""), info.get("Status", "")
+        if cname in ignore:
+            continue
+        if state == "running":
+            st = "bad" if "(unhealthy)" in status else ("warn" if "(health: starting)" in status else "ok")
+        elif state == "exited" and status.startswith("Exited (0)"):
+            st = "warn"
+        else:
+            st = "bad"
+        items.append(_item(cname, st, status))
+    return items
+
+
+def _check_systemd(c: dict) -> list:
+    items = []
+    for entry in c.get("units", []):
+        if isinstance(entry, str):
+            entry = {"unit": entry}
+        unit = entry.get("unit", "")
+        cmd = ["systemctl"] + (["--user"] if entry.get("user") else []) + ["is-active", unit]
+        try:
+            active = subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
+        except (OSError, subprocess.TimeoutExpired):
+            active = "unknown"
+        items.append(_item(entry.get("name") or unit, "ok" if active == "active" else "bad", active))
+    return items
+
+
+STATUS_CHECKS = {
+    "file_age": _check_file_age,
+    "command": _check_command,
+    "http": _check_http,
+    "docker": _check_docker,
+    "systemd": _check_systemd,
+}
+
+
+def _run_check(c: dict) -> list:
+    fn = STATUS_CHECKS.get(c.get("type"))
+    if fn is None:
+        return [_item(c.get("name", "?"), "bad", f"unknown check type {c.get('type')!r}")]
+    try:
+        return fn(c)
+    except Exception as exc:  # one broken check must not break the list
+        return [_item(c.get("name", c.get("type")), "bad", f"check failed: {exc}")]
+
+
+def load_status_config() -> dict | None:
+    """status.json as a dict, None when the file doesn't exist. Raises on bad JSON."""
+    try:
+        return json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def fetch_status() -> dict:
+    try:
+        conf = load_status_config()
+    except (OSError, ValueError) as exc:
+        return {"enabled": True, "title": "Status", "refresh_seconds": 60, "groups": [
+            {"title": "", "items": [_item(STATUS_PATH.name, "bad", f"cannot read: {exc}")]}]}
+    if conf is None:
+        return {"enabled": False}
+    groups = conf.get("groups", [])
+    jobs = [(gi, c) for gi, g in enumerate(groups) for c in g.get("checks", [])]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda job: _run_check(job[1]), jobs))
+    out = [{"title": g.get("title", ""), "items": []} for g in groups]
+    for (gi, _), items in zip(jobs, results):
+        out[gi]["items"].extend(items)
+    if conf.get("sort_problems_first", True):
+        order = {"bad": 0, "warn": 1, "ok": 2}
+        for g in out:
+            g["items"].sort(key=lambda i: order.get(i["state"], 0))
+    return {"enabled": True, "title": conf.get("title", "Status"),
+            "refresh_seconds": int(conf.get("refresh_seconds", 60)), "groups": out}
+
+
+def _status_file_stamp():
+    try:
+        return STATUS_PATH.stat().st_mtime
+    except OSError:
+        return None
+
+
+def get_status_cached() -> dict:
+    """Cached for refresh_seconds; re-read immediately when status.json changes."""
+    global _status_cache, _status_cache_at, _status_cache_stamp
+    with _status_lock:
+        stamp = _status_file_stamp()
+        ttl = max(10, (_status_cache or {}).get("refresh_seconds", 60))
+        if (_status_cache is not None and stamp == _status_cache_stamp
+                and (time.time() - _status_cache_at) < ttl):
+            return _status_cache
+        _status_cache = fetch_status()
+        _status_cache_at = time.time()
+        _status_cache_stamp = stamp
+        return _status_cache
 
 
 # --------------------------------------------------------------------------
@@ -484,6 +700,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if route == "/api/stats":
             return self._send_json(get_stats_cached())
+
+        if route == "/api/health":
+            return self._send_json(get_status_cached())
 
         if route == "/api/config":
             with _dashboard_lock:

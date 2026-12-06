@@ -1,0 +1,26 @@
+{
+  "title": "Status",
+  "refresh_seconds": 60,
+  "groups": [
+    {
+      "title": "Backups",
+      "checks": [
+        { "type": "file_age", "name": "Nightly backup", "path": "/srv/backups", "pattern": "*.tar.gz",
+          "warn_hours": 26, "bad_hours": 50 },
+        { "type": "command", "name": "Off-site sync", "command": ["/usr/local/bin/check-offsite"], "timeout": 20 }
+      ]
+    },
+    {
+      "title": "Services",
+      "checks": [
+        { "type": "docker", "ignore": ["some-one-off-container"] },
+        { "type": "systemd", "units": [
+            "nginx.service",
+            { "name": "Media server", "unit": "jellyfin.service" },
+            { "name": "My user service", "unit": "myapp.service", "user": true }
+        ] },
+        { "type": "http", "name": "Home Assistant", "url": "http://127.0.0.1:8123/", "expect": 200 }
+      ]
+    }
+  ]
+}
